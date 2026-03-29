@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DeepGuard AML — Mule Detection</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #0b0d14; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 24px; border-bottom: 1px solid #1e2535;
+  background: #0b0d14; flex-shrink: 0;
+}
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-box { background: #ff3b5c; border-radius: 6px; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; font-size: 16px; box-shadow: 0 0 16px rgba(255,59,92,0.5); }
+.logo-text { font-size: 16px; font-weight: 700; }
+.logo-sub { font-size: 10px; color: #5a6480; }
+.hstats { display: flex; gap: 28px; }
+.hstat { text-align: center; }
+.hstat-val { font-size: 18px; font-weight: 700; }
+.hstat-val.red { color: #ff3b5c; }
+.hstat-val.grn { color: #00e5a0; }
+.hstat-val.org { color: #ff8c42; }
+.hstat-lbl { font-size: 10px; color: #5a6480; font-family: monospace; }
+.live-badge { background: rgba(255,59,92,0.12); border: 1px solid #ff3b5c; color: #ff3b5c; padding: 5px 12px; border-radius: 5px; font-size: 11px; font-family: monospace; }
+.live-badge::before { content: "● "; animation: blink 1.3s infinite; }
+@keyframes blink { 0%,100%{opacity:1}50%{opacity:0.2} }
+
+.layout { display: grid; grid-template-columns: 280px 1fr 320px; flex: 1; overflow: hidden; }
+
+/* LEFT */
+.left { border-right: 1px solid #1e2535; display: flex; flex-direction: column; overflow: hidden; }
+.phead { padding: 12px 16px; border-bottom: 1px solid #1e2535; font-size: 10px; font-family: monospace; color: #5a6480; letter-spacing: 1.5px; display: flex; justify-content: space-between; align-items: center; }
+.search { background: #131720; border: 1px solid #1e2535; border-radius: 5px; padding: 4px 10px; color: #e2e8f0; font-size: 11px; width: 110px; outline: none; }
+.acc-list { overflow-y: auto; flex: 1; }
+.acc-list::-webkit-scrollbar { width: 3px; }
+.acc-list::-webkit-scrollbar-thumb { background: #1e2535; border-radius: 2px; }
+.acc-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; border-bottom: 1px solid rgba(30,37,53,0.5);
+  cursor: pointer; transition: background 0.12s;
+}
+.acc-row:hover { background: rgba(255,255,255,0.03); }
+.acc-row.active { background: rgba(255,59,92,0.08); border-left: 3px solid #ff3b5c; padding-left: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.acc-info { flex: 1; min-width: 0; }
+.acc-id { font-size: 12px; font-family: monospace; font-weight: 700; }
+.acc-name { font-size: 11px; color: #5a6480; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-score { font-size: 13px; font-weight: 700; font-family: monospace; }
+
+/* GRAPH */
+.graph-area { position: relative; background: radial-gradient(ellipse at center, #0d1020 0%, #0b0d14 70%); }
+.graph-hint { position: absolute; top: 14px; left: 16px; font-size: 10px; color: #5a6480; font-family: monospace; z-index:10; }
+.graph-legend { position: absolute; bottom: 16px; left: 16px; display: flex; gap: 16px; z-index: 10; }
+.leg { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #5a6480; font-family: monospace; }
+.leg-dot { width: 9px; height: 9px; border-radius: 50%; }
+#graph-svg { width: 100%; height: 100%; }
+.tooltip {
+  position: absolute; background: #131720; border: 1px solid #1e2535;
+  padding: 8px 12px; border-radius: 6px; font-size: 11px; font-family: monospace;
+  pointer-events: none; opacity: 0; transition: opacity 0.12s; z-index: 50;
+}
+
+/* RIGHT */
+.right { border-left: 1px solid #1e2535; display: flex; flex-direction: column; overflow: hidden; }
+.detail { flex: 1; overflow-y: auto; padding: 18px; }
+.detail::-webkit-scrollbar { width: 3px; }
+.detail::-webkit-scrollbar-thumb { background: #1e2535; border-radius: 2px; }
+
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: #5a6480; gap: 10px; text-align: center; }
+.empty-icon { font-size: 36px; opacity: 0.3; }
+.empty-txt { font-size: 11px; font-family: monospace; line-height: 1.9; }
+
+.verdict-box { border-radius: 8px; padding: 14px; text-align: center; margin-bottom: 16px; border: 1px solid; }
+.verdict-box.high { background: rgba(255,59,92,0.1); border-color: #ff3b5c; color: #ff3b5c; }
+.verdict-box.med  { background: rgba(255,140,66,0.1); border-color: #ff8c42; color: #ff8c42; }
+.verdict-box.low  { background: rgba(0,229,160,0.1);  border-color: #00e5a0; color: #00e5a0; }
+.verdict-lbl { font-size: 9px; font-family: monospace; letter-spacing: 2px; opacity: 0.7; }
+.verdict-txt { font-size: 15px; font-weight: 700; margin-top: 3px; }
+
+.sec-lbl { font-size: 9px; font-family: monospace; letter-spacing: 2px; color: #5a6480; margin-bottom: 8px; }
+.risk-score { font-size: 40px; font-weight: 800; font-family: monospace; line-height: 1; }
+.risk-sub { font-size: 14px; color: #5a6480; }
+.risk-bar-wrap { background: #1e2535; border-radius: 3px; height: 7px; margin: 10px 0 16px; overflow: hidden; }
+.risk-bar { height: 100%; border-radius: 3px; transition: width 0.8s ease; }
+
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.mcard { background: #131720; border: 1px solid #1e2535; border-radius: 7px; padding: 10px 12px; }
+.mval { font-size: 15px; font-weight: 700; font-family: monospace; }
+.mlbl { font-size: 10px; color: #5a6480; margin-top: 2px; }
+
+.flags { display: flex; flex-direction: column; gap: 7px; margin-bottom: 16px; }
+.flag { background: rgba(255,59,92,0.06); border: 1px solid rgba(255,59,92,0.2); border-radius: 5px; padding: 7px 10px; font-size: 11px; display: flex; gap: 7px; align-items: flex-start; line-height: 1.5; }
+.flag-ico { color: #ff3b5c; font-size: 11px; flex-shrink: 0; }
+
+.str-box { background: #131720; border: 1px solid #1e2535; border-radius: 7px; padding: 12px; font-size: 10px; font-family: monospace; color: #5a6480; line-height: 1.9; white-space: pre-wrap; margin-bottom: 16px; }
+
+.btn-row { display: flex; gap: 8px; }
+.btn { flex: 1; padding: 10px; border-radius: 6px; border: none; cursor: pointer; font-size: 12px; font-weight: 700; font-family: 'Segoe UI', sans-serif; transition: opacity 0.15s; }
+.btn:hover { opacity: 0.85; }
+.btn-block { background: #ff3b5c; color: #fff; }
+.btn-review { background: #1e2535; color: #e2e8f0; }
+.btn-clear { background: #00e5a0; color: #0b0d14; }
+
+.loading { display: flex; align-items: center; justify-content: center; height: 100%; color: #5a6480; font-family: monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-box">🛡</div>
+    <div>
+      <div class="logo-text">DeepGuard AML</div>
+      <div class="logo-sub">IOB Cybernova 2026 · PS2 Mule Detection</div>
+    </div>
+  </div>
+  <div class="hstats" id="hstats">
+    <div class="hstat"><div class="hstat-val red" id="s-mules">—</div><div class="hstat-lbl">MULES DETECTED</div></div>
+    <div class="hstat"><div class="hstat-val org" id="s-highrisk">—</div><div class="hstat-lbl">HIGH RISK</div></div>
+    <div class="hstat"><div class="hstat-val grn" id="s-protected">—</div><div class="hstat-lbl">AMOUNT PROTECTED</div></div>
+    <div class="hstat"><div class="hstat-val grn" id="s-acc">—</div><div class="hstat-lbl">ACCURACY</div></div>
+  </div>
+  <div class="live-badge">LIVE MONITORING</div>
+</header>
+
+<div class="layout">
+  <!-- LEFT: Account list -->
+  <div class="left">
+    <div class="phead">
+      <span>ACCOUNTS</span>
+      <input class="search" id="search" placeholder="Search ID..." oninput="filterAccounts()">
+    </div>
+    <div class="acc-list" id="acc-list">
+      <div class="loading">Loading...</div>
+    </div>
+  </div>
+
+  <!-- MIDDLE: Graph -->
+  <div class="graph-area" id="graph-area">
+    <div class="graph-hint">TRANSACTION NETWORK — Click a node to inspect</div>
+    <svg id="graph-svg"></svg>
+    <div class="graph-legend">
+      <div class="leg"><div class="leg-dot" style="background:#ff3b5c"></div>Mule Account</div>
+      <div class="leg"><div class="leg-dot" style="background:#3d9df3"></div>Normal Account</div>
+      <div class="leg"><div class="leg-dot" style="background:#ff8c42; width:14px; height:3px; border-radius:2px;"></div>Suspicious Flow</div>
+    </div>
+    <div class="tooltip" id="tooltip"></div>
+  </div>
+
+  <!-- RIGHT: Detail panel -->
+  <div class="right">
+    <div class="phead">ACCOUNT DETAIL</div>
+    <div class="detail" id="detail">
+      <div class="empty">
+        <div class="empty-icon">🔍</div>
+        <div class="empty-txt">Click any account<br>or graph node<br>to inspect</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "http://localhost:5000/api";
+let allAccounts = [];
+let selectedId = null;
+
+// ── Load stats ──────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const r = await fetch(`${API}/stats`);
+    const d = await r.json();
+    document.getElementById("s-mules").textContent = d.mules_detected;
+    document.getElementById("s-highrisk").textContent = d.high_risk;
+    document.getElementById("s-protected").textContent = d.amount_protected;
+    document.getElementById("s-acc").textContent = d.accuracy;
+  } catch(e) { console.error("Stats error:", e); }
+}
+
+// ── Load & render account list ───────────────────────────────────
+async function loadAccounts() {
+  try {
+    const r = await fetch(`${API}/accounts`);
+    allAccounts = await r.json();
+    renderList(allAccounts);
+  } catch(e) {
+    document.getElementById("acc-list").innerHTML = 
+      '<div style="padding:20px;font-size:11px;color:#ff3b5c;font-family:monospace;">⚠ Cannot reach backend.<br>Run: python app.py</div>';
+  }
+}
+
+function riskColor(r) {
+  if (r >= 70) return "#ff3b5c";
+  if (r >= 40) return "#ff8c42";
+  return "#00e5a0";
+}
+
+function renderList(accounts) {
+  const el = document.getElementById("acc-list");
+  if (!accounts.length) { el.innerHTML = '<div style="padding:16px;color:#5a6480;font-size:11px;text-align:center;font-family:monospace;">No results</div>'; return; }
+  el.innerHTML = accounts.map(a => `
+    <div class="acc-row ${a.id === selectedId ? 'active' : ''}" onclick="selectAccount('${a.id}')">
+      <div class="dot" style="background:${riskColor(a.risk)}"></div>
+      <div class="acc-info">
+        <div class="acc-id">${a.id}</div>
+        <div class="acc-name">${a.name}</div>
+      </div>
+      <div class="acc-score" style="color:${riskColor(a.risk)}">${a.risk}</div>
+    </div>`).join('');
+}
+
+function filterAccounts() {
+  const q = document.getElementById("search").value.toLowerCase();
+  renderList(allAccounts.filter(a => a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)));
+}
+
+// ── Select account → show detail ─────────────────────────────────
+async function selectAccount(id) {
+  selectedId = id;
+  renderList(allAccounts.filter(a => {
+    const q = document.getElementById("search").value.toLowerCase();
+    return !q || a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
+  }));
+  document.getElementById("detail").innerHTML = '<div class="loading">Analysing...</div>';
+  try {
+    const r = await fetch(`${API}/account/${id}`);
+    const d = await r.json();
+    renderDetail(d);
+  } catch(e) {
+    document.getElementById("detail").innerHTML = '<div class="loading" style="color:#ff3b5c;">Error loading account</div>';
+  }
+}
+
+function renderDetail(d) {
+  const risk = d.ml_risk;
+  const cls = risk >= 70 ? "high" : risk >= 40 ? "med" : "low";
+  const barColor = riskColor(risk);
+  const btnMain = risk >= 70
+    ? `<button class="btn btn-block" onclick="alert('Account ${d.id} blocked and STR filed.')">🚫 Block Account</button>`
+    : risk >= 40
+    ? `<button class="btn btn-review" onclick="alert('Account ${d.id} sent for manual review.')">🔎 Send for Review</button>`
+    : `<button class="btn btn-clear" onclick="alert('Account ${d.id} cleared.')">✅ Clear Account</button>`;
+
+  const flags = d.flags.length
+    ? d.flags.map(f => `<div class="flag"><span class="flag-ico">▲</span>${f}</div>`).join('')
+    : `<div class="flag" style="border-color:rgba(0,229,160,0.2);background:rgba(0,229,160,0.06);"><span class="flag-ico" style="color:#00e5a0">✓</span>No suspicious flags detected</div>`;
+
+  document.getElementById("detail").innerHTML = `
+    <div class="verdict-box ${cls}">
+      <div class="verdict-lbl">VERDICT</div>
+      <div class="verdict-txt">${d.verdict}</div>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <div class="sec-lbl">RISK SCORE</div>
+      <div class="risk-score" style="color:${barColor}">${risk}<span class="risk-sub">/100</span></div>
+      <div class="risk-bar-wrap"><div class="risk-bar" style="width:${risk}%;background:${barColor}"></div></div>
+    </div>
+
+    <div class="metrics">
+      <div class="mcard"><div class="mval">${d.txn_in}</div><div class="mlbl">Incoming Sources</div></div>
+      <div class="mcard"><div class="mval">${d.txn_out}</div><div class="mlbl">Outgoing Targets</div></div>
+      <div class="mcard"><div class="mval">${(d.retention*100).toFixed(0)}%</div><div class="mlbl">Balance Retained</div></div>
+      <div class="mcard"><div class="mval">${d.age_days}d</div><div class="mlbl">Account Age</div></div>
+      <div class="mcard"><div class="mval">${d.devices}</div><div class="mlbl">Devices Used</div></div>
+      <div class="mcard"><div class="mval">${d.locations}</div><div class="mlbl">Locations</div></div>
+    </div>
+
+    <div class="sec-lbl" style="margin-bottom:8px">RED FLAGS</div>
+    <div class="flags">${flags}</div>
+
+    <div class="sec-lbl" style="margin-bottom:8px">AI-GENERATED STR REPORT</div>
+    <div class="str-box">${d.str_report}</div>
+
+    <div class="btn-row">
+      ${btnMain}
+      <button class="btn btn-review" onclick="alert('Report downloaded.')">📄 Export STR</button>
+    </div>`;
+}
+
+// ── D3 Graph ─────────────────────────────────────────────────────
+async function loadGraph() {
+  try {
+    const r = await fetch(`${API}/graph`);
+    const data = await r.json();
+    drawGraph(data);
+  } catch(e) { console.log("Graph not available"); }
+}
+
+function drawGraph(data) {
+  const area = document.getElementById("graph-area");
+  const W = area.clientWidth, H = area.clientHeight;
+  const svg = d3.select("#graph-svg");
+  svg.selectAll("*").remove();
+
+  const tooltip = document.getElementById("tooltip");
+
+  const g = svg.append("g");
+
+  const sim = d3.forceSimulation(data.nodes)
+    .force("link", d3.forceLink(data.edges).id(d => d.id).distance(60).strength(0.5))
+    .force("charge", d3.forceManyBody().strength(-120))
+    .force("center", d3.forceCenter(W/2, H/2))
+    .force("collision", d3.forceCollide(14));
+
+  const link = g.append("g").selectAll("line").data(data.edges).enter().append("line")
+    .attr("stroke", d => d.suspicious ? "rgba(255,59,92,0.4)" : "rgba(61,157,243,0.15)")
+    .attr("stroke-width", d => d.suspicious ? 1.5 : 0.8);
+
+  const node = g.append("g").selectAll("circle").data(data.nodes).enter().append("circle")
+    .attr("r", d => d.is_mule ? 7 : 5)
+    .attr("fill", d => d.is_mule ? "#ff3b5c" : "#3d9df3")
+    .attr("fill-opacity", d => d.is_mule ? 1 : 0.7)
+    .style("cursor", "pointer")
+    .call(d3.drag()
+      .on("start", (e,d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx=d.x; d.fy=d.y; })
+      .on("drag",  (e,d) => { d.fx=e.x; d.fy=e.y; })
+      .on("end",   (e,d) => { if (!e.active) sim.alphaTarget(0); d.fx=null; d.fy=null; }))
+    .on("mouseover", (e,d) => {
+      tooltip.style.opacity = 1;
+      tooltip.innerHTML = `<b>${d.id}</b><br>${d.name}<br>Risk: <b style="color:${riskColor(d.risk)}">${d.risk}</b>`;
+    })
+    .on("mousemove", e => {
+      tooltip.style.left = (e.offsetX + 12) + "px";
+      tooltip.style.top  = (e.offsetY - 10) + "px";
+    })
+    .on("mouseout", () => { tooltip.style.opacity = 0; })
+    .on("click", (e, d) => selectAccount(d.id));
+
+  // Pulse mule nodes
+  function pulse() {
+    node.filter(d => d.is_mule)
+      .transition().duration(900).attr("r", 9).attr("fill-opacity", 0.85)
+      .transition().duration(900).attr("r", 7).attr("fill-opacity", 1)
+      .on("end", pulse);
+  }
+  pulse();
+
+  sim.on("tick", () => {
+    link
+      .attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+      .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+    node
+      .attr("cx", d => d.x = Math.max(10, Math.min(W-10, d.x)))
+      .attr("cy", d => d.y = Math.max(10, Math.min(H-10, d.y)));
+  });
+
+  svg.call(d3.zoom().scaleExtent([0.4,3]).on("zoom", e => g.attr("transform", e.transform)));
+}
+
+// ── Init ─────────────────────────────────────────────────────────
+loadStats();
+loadAccounts();
+loadGraph();
+</script>
+</body>
+</html>
